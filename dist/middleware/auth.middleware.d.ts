@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 export interface AuthRequest extends Request {
+    sessionId?: string;
     user?: {
         id: string;
         email: string;

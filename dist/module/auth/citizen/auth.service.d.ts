@@ -1,5 +1,5 @@
 declare class AuthService {
-    register(email: string, password: string, name: string): Promise<{
+    register(email: string, password: string, name: string, challengeId?: string, code?: string): Promise<{
         user: {
             id: string;
             email: string;
@@ -8,7 +8,10 @@ declare class AuthService {
         };
         accessToken: string;
         refreshToken: string;
+    } | {
+        challengeId: `${string}-${string}-${string}-${string}-${string}`;
     }>;
+    private completeRegistration;
     login(email: string, password: string): Promise<{
         user: {
             id: string;
@@ -23,8 +26,11 @@ declare class AuthService {
         accessToken: string;
         refreshToken: string;
     }>;
-    logout(userId: string, refreshToken: string): Promise<void>;
-    private storeRefreshToken;
+    logout(userId: string, sessionId: string, allDevices?: boolean): Promise<void>;
+    startSession(userId: string): Promise<{
+        accessToken: string;
+        refreshToken: string;
+    }>;
 }
 declare const _default: AuthService;
 export default _default;

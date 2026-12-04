@@ -9,7 +9,7 @@ declare class NotificationService {
     private resend;
     private fromAddress;
     constructor();
-    sendOtpEmail(payload: OtpEmailPayload): Promise<void>;
+    sendOtpEmail(payload: OtpEmailPayload, requireDelivery?: boolean): Promise<void>;
     sendWelcomeEmail(to: string, name: string, userType: 'lawyer' | 'firm'): Promise<void>;
 }
 export declare const notificationService: NotificationService;

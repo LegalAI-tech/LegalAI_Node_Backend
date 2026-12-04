@@ -220,6 +220,10 @@ class PythonBackendService {
    * One-off backfill: record owners for documents uploaded before the Python
    * backend tracked ownership. Returns the document ID to store from now on.
    */
+  async deleteMatterUpload(caller: PythonServiceClaims, id: string): Promise<void> {
+    await this.client.delete('/documents/' + encodeURIComponent(id), { serviceClaims: caller });
+  }
+
   async assignDocumentOwners(
     documents: DocumentOwnerAssignment[]
   ): Promise<DocumentOwnerAssignmentResult[]> {

@@ -25,8 +25,8 @@ declare class MatterEventService {
         updatedAt: Date;
         title: string;
         status: import("@prisma/client").$Enums.EventStatus;
-        notes: string | null;
         matterId: string;
+        notes: string | null;
         eventDate: Date;
         isDeadline: boolean;
         reminderDays: number[];

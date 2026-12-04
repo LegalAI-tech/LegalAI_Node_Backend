@@ -1,25 +1,69 @@
 import puppeteer from 'puppeteer-core';
 import chromium from '@sparticuz/chromium';
 import HTMLtoDOCX from 'html-to-docx';
-import { marked } from 'marked';
+import { Marked } from 'marked';
+import fs from 'fs';
+function getLocalBrowserPath() {
+    if (process.platform === 'win32') {
+        const paths = [
+            'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+            'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+            'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+            'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+        ];
+        for (const p of paths) {
+            if (fs.existsSync(p))
+                return p;
+        }
+    }
+    else if (process.platform === 'darwin') {
+        const paths = [
+            '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+            '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
+        ];
+        for (const p of paths) {
+            if (fs.existsSync(p))
+                return p;
+        }
+    }
+    else if (process.platform === 'linux') {
+        const paths = [
+            '/usr/bin/google-chrome',
+            '/usr/bin/microsoft-edge',
+            '/usr/bin/chromium-browser',
+            '/usr/bin/chromium'
+        ];
+        for (const p of paths) {
+            if (fs.existsSync(p))
+                return p;
+        }
+    }
+    return null;
+}
+function escapeMarkup(text) {
+    return text.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+const markdown = new Marked({
+    gfm: true,
+    breaks: true,
+    renderer: {
+        html: ({ text }) => escapeMarkup(text),
+        image: ({ text }) => escapeMarkup(text),
+        link({ tokens }) { return this.parser.parseInline(tokens); },
+    },
+});
 function buildFullHtml(rawContent) {
-    if (/<html[\s>]/i.test(rawContent))
-        return rawContent;
     const looksLikeMarkdown = /\*\*[^*]+\*\*/.test(rawContent) ||
         /^#{1,4}\s/m.test(rawContent) ||
         /^[-*]\s/m.test(rawContent);
     let bodyHtml;
     if (looksLikeMarkdown) {
-        marked.setOptions({
-            gfm: true,
-            breaks: true,
-        });
-        bodyHtml = marked.parse(rawContent);
+        bodyHtml = markdown.parse(rawContent, { async: false });
     }
     else {
         bodyHtml = rawContent
             .split('\n')
-            .map((line) => line.trim() ? `<p>${line}</p>` : '<p>&nbsp;</p>')
+            .map((line) => line.trim() ? `<p>${escapeMarkup(line)}</p>` : '<p>&nbsp;</p>')
             .join('\n');
     }
     bodyHtml = bodyHtml.replace(/\[([A-Z][A-Z0-9 :_/\-]{1,60})\]/g, '<span class="placeholder">[$1]</span>');
@@ -27,6 +71,7 @@ function buildFullHtml(rawContent) {
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
   <style>
     /* ── Page setup ── */
     @page { margin: 25mm 20mm; }
@@ -144,15 +189,20 @@ ${bodyHtml}
 </html>`;
 }
 async function convertToPdf(htmlContent) {
-    const executablePath = await chromium.executablePath();
+    const localPath = getLocalBrowserPath();
+    const executablePath = localPath || await chromium.executablePath();
+    const args = localPath ? [] : chromium.args;
     const browser = await puppeteer.launch({
-        args: chromium.args,
+        args,
         executablePath,
         headless: true,
         defaultViewport: { width: 1280, height: 900 },
     });
     try {
         const page = await browser.newPage();
+        await page.setJavaScriptEnabled(false);
+        await page.setRequestInterception(true);
+        page.on('request', request => { void request.abort().catch(() => { }); });
         await page.setContent(buildFullHtml(htmlContent), {
             waitUntil: 'networkidle0',
             timeout: 30_000,

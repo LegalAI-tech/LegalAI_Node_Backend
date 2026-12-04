@@ -20,7 +20,11 @@ function extractBearerToken(req, res) {
 }
 function verifyJwt(token, res) {
     try {
-        return jwt.verify(token, process.env.JWT_SECRET);
+        const claims = jwt.verify(token, process.env.JWT_SECRET);
+        if (typeof claims === 'string' || typeof claims.sub !== 'string' || claims.purpose !== 'ACCESS') {
+            throw new Error('Invalid access token purpose');
+        }
+        return claims;
     }
     catch (error) {
         if (error.name === 'TokenExpiredError') {
@@ -39,11 +43,20 @@ export const authenticate = async (req, res, next) => {
     const decoded = verifyJwt(token, res);
     if (!decoded)
         return;
-    if (decoded.userType !== 'CITIZEN') {
+    if (decoded.userType !== 'CITIZEN' && decoded.userType !== 'USER') {
         res.status(403).json({ success: false, message: 'This route is for citizen accounts only.', code: 'WRONG_USER_TYPE' });
         return;
     }
     try {
+        const session = typeof decoded.sid === 'string' && await prisma.refreshToken.findFirst({
+            where: { id: decoded.sid, userId: decoded.sub, expiresAt: { gt: new Date() } },
+            select: { id: true },
+        });
+        if (!session) {
+            res.status(401).json({ success: false, message: 'Sign in again.', code: 'SESSION_REVOKED' });
+            return;
+        }
+        req.sessionId = session.id;
         const user = await prisma.user.findUnique({
             where: { id: decoded.sub },
             select: { id: true, email: true, name: true, avatar: true, provider: true },
@@ -191,60 +204,25 @@ export const authenticateLawyerOrFirm = async (req, res, next) => {
         code: 'WRONG_USER_TYPE',
     });
 };
-// Add this to the very bottom of auth.middleware.ts
 export const authenticateUniversal = async (req, res, next) => {
     const token = extractBearerToken(req, res);
     if (!token)
         return;
-    const decoded = verifyJwt(token, res);
-    if (!decoded)
+    const claims = verifyJwt(token, res);
+    if (!claims)
         return;
-    try {
-        if (decoded.userType === 'CITIZEN') {
-            const user = await prisma.user.findUnique({
-                where: { id: decoded.sub },
-                select: { id: true, email: true, name: true, avatar: true, provider: true },
-            });
-            if (user) {
-                req.user = user;
-                return next();
-            }
-        }
-        if (decoded.userType === 'LAWYER') {
-            const lawyer = await prisma.lawyerUser.findUnique({
-                where: { id: decoded.sub }
-            });
-            if (lawyer) {
-                req.user = {
-                    id: lawyer.id,
-                    email: lawyer.email,
-                    name: lawyer.name,
-                    avatar: null,
-                    provider: 'lawyer',
-                };
-                return next();
-            }
-        }
-        if (decoded.userType === 'FIRM_ADMIN') {
-            const firm = await prisma.firmUser.findUnique({
-                where: { id: decoded.sub }
-            });
-            if (firm) {
-                req.user = {
-                    id: firm.id,
-                    email: firm.email,
-                    name: firm.name,
-                    avatar: null,
-                    provider: 'firm',
-                };
-                return next();
-            }
-        }
-        res.status(401).json({ success: false, message: 'Account not found.', code: 'USER_NOT_FOUND' });
+    if (claims.userType === 'LAWYER' || claims.userType === 'FIRM_ADMIN') {
+        const isLawyer = claims.userType === 'LAWYER';
+        const authenticateProfessional = isLawyer ? authenticateLawyer : authenticateFirm;
+        return authenticateProfessional(req, res, () => {
+            const account = isLawyer ? req.lawyer : req.firm;
+            req.user = {
+                id: account.id, email: account.email, name: account.name, avatar: null,
+                provider: isLawyer ? 'lawyer' : 'firm',
+            };
+            next();
+        });
     }
-    catch (error) {
-        logger.error('Universal auth middleware error', error);
-        res.status(500).json({ success: false, message: 'Authentication error.', code: 'AUTH_ERROR' });
-    }
+    return authenticate(req, res, next);
 };
 //# sourceMappingURL=auth.middleware.js.map

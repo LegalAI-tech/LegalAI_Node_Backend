@@ -13,7 +13,13 @@ passport.use(
     },
     async (payload, done) => {
       try {
-        if (payload.userType !== 'CITIZEN') return done(null, false);
+        if (payload.userType !== 'CITIZEN' || typeof payload.sid !== 'string' || payload.purpose !== 'ACCESS') {
+          return done(null, false);
+        }
+        const session = await prisma.refreshToken.findFirst({
+          where: { id: payload.sid, userId: payload.sub, expiresAt: { gt: new Date() } }, select: { id: true },
+        });
+        if (!session) return done(null, false);
 
         const user = await prisma.user.findUnique({
           where: { id: payload.sub },
@@ -38,7 +44,7 @@ passport.use(
     async (payload, done) => {
       try {
         if (payload.userType !== 'LAWYER') return done(null, false);
-        if (!payload.twoFactorVerified) return done(null, false);
+        if (payload.purpose !== 'ACCESS' || payload.twoFactorVerified !== true) return done(null, false);
 
         const lawyer = await prisma.lawyerUser.findUnique({
           where: { id: payload.sub },
@@ -68,7 +74,7 @@ passport.use(
     async (payload, done) => {
       try {
         if (payload.userType !== 'FIRM_ADMIN') return done(null, false);
-        if (!payload.twoFactorVerified) return done(null, false);
+        if (payload.purpose !== 'ACCESS' || payload.twoFactorVerified !== true) return done(null, false);
 
         const firm = await prisma.firmUser.findUnique({
           where: { id: payload.sub },
