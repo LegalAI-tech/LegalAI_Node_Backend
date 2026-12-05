@@ -2,7 +2,7 @@ import puppeteer from 'puppeteer-core';
 import chromium from '@sparticuz/chromium';
 import HTMLtoDOCX from 'html-to-docx';
 import type HtmlToDocx from 'html-to-docx';
-import { marked } from 'marked';
+import { Marked } from 'marked';
 import fs from 'fs';
 
 function getLocalBrowserPath(): string | null {
@@ -56,9 +56,21 @@ interface DocxOptions extends HtmlToDocx.DocumentOptions {
   };
 }
 
-function buildFullHtml(rawContent: string): string {
+function escapeMarkup(text: string): string {
+  return text.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
 
-  if (/<html[\s>]/i.test(rawContent)) return rawContent;
+const markdown = new Marked({
+  gfm: true,
+  breaks: true,
+  renderer: {
+    html: ({ text }) => escapeMarkup(text),
+    image: ({ text }) => escapeMarkup(text),
+    link({ tokens }) { return this.parser.parseInline(tokens); },
+  },
+});
+
+function buildFullHtml(rawContent: string): string {
 
   const looksLikeMarkdown =
     /\*\*[^*]+\*\*/.test(rawContent) ||
@@ -68,15 +80,11 @@ function buildFullHtml(rawContent: string): string {
   let bodyHtml: string;
 
   if (looksLikeMarkdown) {
-    marked.setOptions({
-      gfm: true,         
-      breaks: true,     
-    });
-    bodyHtml = marked.parse(rawContent) as string;
+    bodyHtml = markdown.parse(rawContent, { async: false });
   } else {
     bodyHtml = rawContent
       .split('\n')
-      .map((line) => line.trim() ? `<p>${line}</p>` : '<p>&nbsp;</p>')
+      .map((line) => line.trim() ? `<p>${escapeMarkup(line)}</p>` : '<p>&nbsp;</p>')
       .join('\n');
   }
 
@@ -89,6 +97,7 @@ function buildFullHtml(rawContent: string): string {
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
   <style>
     /* ── Page setup ── */
     @page { margin: 25mm 20mm; }
@@ -210,7 +219,7 @@ ${bodyHtml}
 async function convertToPdf(htmlContent: string): Promise<Buffer> {
   const localPath = getLocalBrowserPath();
   const executablePath = localPath || await chromium.executablePath();
-  const args = localPath ? ['--no-sandbox', '--disable-setuid-sandbox'] : chromium.args;
+  const args = localPath ? [] : chromium.args;
 
   const browser = await puppeteer.launch({
     args,
@@ -222,6 +231,9 @@ async function convertToPdf(htmlContent: string): Promise<Buffer> {
   try {
     const page = await browser.newPage();
 
+    await page.setJavaScriptEnabled(false);
+    await page.setRequestInterception(true);
+    page.on('request', request => { void request.abort().catch(() => {}); });
     await page.setContent(buildFullHtml(htmlContent), {
       waitUntil: 'networkidle0',
       timeout: 30_000,

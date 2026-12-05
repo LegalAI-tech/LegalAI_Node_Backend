@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import prisma from '../../../config/database.js';
 import { AppError } from '../../../middleware/error.middleware.js';
 import { logger } from '../../../utils/logger.js';
-import pythonBackendService from '../../../services/python-backend.service.js';
+import pythonBackendService, { pythonCaller } from '../../../services/python-backend.service.js';
+import { DOCUMENT_INDEXING_PROMPT } from '../../../prompts/documents.prompt.js';
 import workspaceMemoryService from '../workspace/workspace-memory.service.js';
 const ALLOWED_MIME_TYPES = [
     'application/pdf',
@@ -30,6 +32,7 @@ class MatterDocumentService {
         }
         const docType = this.resolveDocType(input.type);
         const title = input.title?.trim() || file.originalname;
+        const uploadId = randomUUID();
         const doc = await prisma.matterDocument.create({
             data: {
                 matterId,
@@ -37,18 +40,19 @@ class MatterDocumentService {
                 type: docType,
                 title,
                 originalName: file.originalname,
+                vectorDocId: uploadId,
                 vectorIndexed: false,
             },
         });
         try {
-            const indexResult = await pythonBackendService.agentUploadAndChat(file.buffer, file.originalname, 'Please analyse and index this legal document. Provide a brief summary of its key contents.');
+            const indexResult = await pythonBackendService.agentUploadAndChat({ ...pythonCaller.lawyer(lawyerId, matterId), upload: uploadId }, file.buffer, file.originalname, DOCUMENT_INDEXING_PROMPT);
             const vectorDocId = indexResult.document_id ?? null;
             const fileUrl = indexResult.storage_url ?? null;
             const aiSummary = indexResult.response ?? null;
             const updatedDoc = await prisma.matterDocument.update({
                 where: { id: doc.id },
                 data: {
-                    vectorDocId,
+                    vectorDocId: vectorDocId ?? uploadId,
                     vectorIndexed: !!vectorDocId,
                     fileUrl,
                     aiSummary,
@@ -129,18 +133,28 @@ class MatterDocumentService {
         if (!doc) {
             throw new AppError('Document not found.', 404, 'DOCUMENT_NOT_FOUND');
         }
-        await prisma.matterDocument.delete({ where: { id: docId } });
-        const memory = await prisma.workspaceMemory.findUnique({
-            where: { matterId },
-            select: { documentIndex: true },
-        });
-        if (memory && Array.isArray(memory.documentIndex)) {
-            const filtered = memory.documentIndex.filter(d => d.id !== docId);
-            await prisma.workspaceMemory.update({
-                where: { matterId },
-                data: { documentIndex: filtered },
-            });
+        const storageName = doc.fileUrl?.split('/').pop()?.split('?')[0];
+        const storageId = storageName?.replace(/\.[^.]+$/, '');
+        if (storageId && doc.vectorDocId && storageId !== doc.vectorDocId) {
+            throw new AppError('Legacy document identifiers require reconciliation before deletion.', 409);
         }
+        const remoteId = storageId || doc.vectorDocId;
+        if (remoteId) {
+            await pythonBackendService.deleteMatterUpload(pythonCaller.lawyer(lawyerId, matterId), remoteId);
+        }
+        else if (doc.type === 'UPLOADED') {
+            throw new AppError('Legacy upload has no storage identifier. Reconcile it before deletion.', 409);
+        }
+        await prisma.$transaction(async (tx) => {
+            const memory = await tx.workspaceMemory.findUnique({
+                where: { matterId }, select: { documentIndex: true },
+            });
+            if (memory && Array.isArray(memory.documentIndex)) {
+                const filtered = memory.documentIndex.filter(d => d.id !== docId);
+                await tx.workspaceMemory.update({ where: { matterId }, data: { documentIndex: filtered } });
+            }
+            await tx.matterDocument.delete({ where: { id: docId, matterId } });
+        }, { isolationLevel: 'Serializable' });
         logger.info('MatterDocument deleted', { lawyerId, matterId, docId });
         return { message: 'Document deleted successfully.' };
     }

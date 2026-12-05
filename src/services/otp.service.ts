@@ -93,48 +93,31 @@ class OtpService {
       );
     }
 
-    if (new Date() > record.expiresAt) {
-      await this.killRecord(record.id, userType);
-      throw new AppError(
-        'OTP has expired. Please request a new one.',
-        400,
-        'OTP_EXPIRED'
-      );
+    const active = {
+      id: record.id, usedAt: null, invalidatedAt: null, expiresAt: { gt: new Date() },
+    };
+    const reservation = { where: { ...active, attempts: { lt: record.maxAttempts } },
+      data: { attempts: { increment: 1 } } };
+    const reserved = userType === 'lawyer'
+      ? await prisma.otpRecord.updateMany(reservation)
+      : await prisma.firmOtpRecord.updateMany(reservation);
+    if (reserved.count !== 1) {
+      throw new AppError('Verification code expired or attempts exhausted.', 400, 'OTP_UNAVAILABLE');
     }
 
-    if (record.attempts >= record.maxAttempts) {
-      await this.killRecord(record.id, userType);
-      throw new AppError(
-        'Too many incorrect attempts. Please request a new OTP.',
-        400,
-        'OTP_MAX_ATTEMPTS'
-      );
+    if (!await bcrypt.compare(submittedOtp, record.hashedOtp)) {
+      throw new AppError('Invalid verification code.', 400, 'OTP_INVALID');
     }
 
-    await this.incrementAttempts(record.id, userType);
-
-    const isValid = await bcrypt.compare(submittedOtp, record.hashedOtp);
-
-    if (!isValid) {
-      const remainingAttempts = record.maxAttempts - record.attempts - 1;
-
-      if (remainingAttempts <= 0) {
-        await this.killRecord(record.id, userType);
-        throw new AppError(
-          'Invalid OTP. No attempts remaining. Please request a new one.',
-          400,
-          'OTP_INVALID_FINAL'
-        );
-      }
-
-      throw new AppError(
-        `Invalid OTP. ${remainingAttempts} attempt(s) remaining.`,
-        400,
-        'OTP_INVALID'
-      );
+    const consumption = {
+      where: { ...active, expiresAt: { gt: new Date() } }, data: { usedAt: new Date() },
+    };
+    const consumed = userType === 'lawyer'
+      ? await prisma.otpRecord.updateMany(consumption)
+      : await prisma.firmOtpRecord.updateMany(consumption);
+    if (consumed.count !== 1) {
+      throw new AppError('Verification code is no longer active.', 400, 'OTP_UNAVAILABLE');
     }
-
-    await this.markUsed(record.id, userType);
 
     logger.info('OTP verified successfully', { userId, userType, purpose });
   }
@@ -231,47 +214,6 @@ class OtpService {
     }
   }
 
-  private async incrementAttempts(recordId: string, userType: OtpUserType): Promise<void> {
-    if (userType === 'lawyer') {
-      await prisma.otpRecord.update({
-        where: { id: recordId },
-        data: { attempts: { increment: 1 } },
-      });
-    } else {
-      await prisma.firmOtpRecord.update({
-        where: { id: recordId },
-        data: { attempts: { increment: 1 } },
-      });
-    }
-  }
-
-  private async markUsed(recordId: string, userType: OtpUserType): Promise<void> {
-    if (userType === 'lawyer') {
-      await prisma.otpRecord.update({
-        where: { id: recordId },
-        data: { usedAt: new Date() },
-      });
-    } else {
-      await prisma.firmOtpRecord.update({
-        where: { id: recordId },
-        data: { usedAt: new Date() },
-      });
-    }
-  }
-
-  private async killRecord(recordId: string, userType: OtpUserType): Promise<void> {
-    if (userType === 'lawyer') {
-      await prisma.otpRecord.update({
-        where: { id: recordId },
-        data: { invalidatedAt: new Date() },
-      });
-    } else {
-      await prisma.firmOtpRecord.update({
-        where: { id: recordId },
-        data: { invalidatedAt: new Date() },
-      });
-    }
-  }
 }
 
 export const otpService = new OtpService();

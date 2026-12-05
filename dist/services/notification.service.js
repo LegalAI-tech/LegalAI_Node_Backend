@@ -20,8 +20,8 @@ class NotificationService {
                 ? 'Nyay Mitra <noreply@contact.legalai.software>'
                 : 'Nyay Mitra <onboarding@resend.dev>');
     }
-    async sendOtpEmail(payload) {
-        if (process.env.NODE_ENV === 'development') {
+    async sendOtpEmail(payload, requireDelivery = false) {
+        if (!requireDelivery && process.env.NODE_ENV === 'development') {
             logger.info('[DEV] Email skipped — read OTP from terminal logs above');
             return;
         }
@@ -64,6 +64,8 @@ class NotificationService {
             });
             if (error) {
                 logger.error('Resend delivery error', { to, purpose, error });
+                if (requireDelivery)
+                    throw new Error('Verification email delivery failed.');
                 return;
             }
             logger.info('OTP email sent', { to, purpose });

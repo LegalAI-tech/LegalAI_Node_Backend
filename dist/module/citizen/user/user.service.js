@@ -63,6 +63,7 @@ class UserService {
             await tx.conversation.deleteMany({ where: { userId } });
             await tx.document.deleteMany({ where: { userId } });
             await tx.translation.deleteMany({ where: { userId } });
+            await tx.refreshToken.deleteMany({ where: { userId } });
             await tx.user.delete({ where: { id: userId } });
         });
         await cacheService.clearUserCache(userId);

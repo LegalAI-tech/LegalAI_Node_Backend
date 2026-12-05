@@ -8,9 +8,6 @@ declare class OtpService {
     private incrementHourlyCount;
     private invalidateExisting;
     private findActiveRecord;
-    private incrementAttempts;
-    private markUsed;
-    private killRecord;
 }
 export declare const otpService: OtpService;
 export default otpService;

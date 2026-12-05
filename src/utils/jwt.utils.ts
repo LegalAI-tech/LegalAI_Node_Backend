@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import type { SignOptions } from 'jsonwebtoken';
 import { AppError } from '../middleware/error.middleware.js';
@@ -7,6 +8,8 @@ export type UserType = 'CITIZEN' | 'LAWYER' | 'FIRM_ADMIN' | 'FIRM_MEMBER';
 export interface BaseJwtPayload {
   sub: string;               
   userType: UserType;
+  purpose?: 'ACCESS';
+  sid?: string;
   iat?: number;
   exp?: number;
 }
@@ -53,6 +56,7 @@ const PYTHON_BACKEND_SECRETKEY = () => {
 
 // Optional identity the Python service can use to scope a request.
 export interface PythonServiceClaims {
+  upload?: string;
   role?: UserType;
   tenant?: string;
   matter?: string;
@@ -73,15 +77,15 @@ export function generatePythonServiceToken(claims: PythonServiceClaims = {}): st
 }
 
 
-export function generateCitizenTokens(citizenId: string) {
-  const payload: CitizenJwtPayload = { sub: citizenId, userType: 'CITIZEN' };
+export function generateCitizenTokens(citizenId: string, sessionId: string) {
+  const payload: CitizenJwtPayload = { sub: citizenId, userType: 'CITIZEN', sid: sessionId };
 
-  const accessToken = jwt.sign(payload, JWT_SECRET(), {
+  const accessToken = jwt.sign({ ...payload, purpose: 'ACCESS' }, JWT_SECRET(), {
     expiresIn: '24h',
   } as SignOptions);
 
   const refreshToken = jwt.sign(
-    { sub: citizenId, userType: 'CITIZEN' },
+    { sub: citizenId, userType: 'CITIZEN', sid: sessionId, jti: randomUUID() },
     JWT_REFRESH_SECRET(),
     { expiresIn: '30d' } as SignOptions
   );
@@ -100,7 +104,7 @@ export function generateLawyerTokens(
     verificationStatus,
   };
 
-  const accessToken = jwt.sign(payload, JWT_SECRET(), {
+  const accessToken = jwt.sign({ ...payload, purpose: 'ACCESS' }, JWT_SECRET(), {
     expiresIn: '12h',
   } as SignOptions);
 
@@ -124,7 +128,7 @@ export function generateFirmTokens(
     verificationStatus,
   };
 
-  const accessToken = jwt.sign(payload, JWT_SECRET(), {
+  const accessToken = jwt.sign({ ...payload, purpose: 'ACCESS' }, JWT_SECRET(), {
     expiresIn: '4h',
   } as SignOptions);
 

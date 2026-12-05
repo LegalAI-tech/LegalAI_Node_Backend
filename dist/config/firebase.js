@@ -27,6 +27,9 @@ logger.info('Firebase Admin SDK initialised');
 export async function verifyFirebaseToken(idToken) {
     try {
         const decoded = await getAuth(firebaseApp).verifyIdToken(idToken, true);
+        if (decoded.email_verified !== true || decoded.firebase.sign_in_provider !== 'google.com') {
+            throw new AppError('A verified Google account is required.', 401);
+        }
         return decoded;
     }
     catch (error) {

@@ -4,6 +4,7 @@ import prisma from '../config/database.js';
 import { logger } from '../utils/logger.js';
 
 export interface AuthRequest extends Request {
+  sessionId?: string;
   user?: {
     id: string;
     email: string;
@@ -65,7 +66,11 @@ function extractBearerToken(req: Request, res: Response): string | null {
 
 function verifyJwt(token: string, res: Response): any | null {
   try {
-    return jwt.verify(token, process.env.JWT_SECRET!);
+    const claims = jwt.verify(token, process.env.JWT_SECRET!);
+    if (typeof claims === 'string' || typeof claims.sub !== 'string' || claims.purpose !== 'ACCESS') {
+      throw new Error('Invalid access token purpose');
+    }
+    return claims;
   } catch (error: any) {
     if (error.name === 'TokenExpiredError') {
       res.status(401).json({ success: false, message: 'Token expired. Please refresh.', code: 'TOKEN_EXPIRED' });
@@ -94,6 +99,15 @@ export const authenticate = async (
   }
 
   try {
+    const session = typeof decoded.sid === 'string' && await prisma.refreshToken.findFirst({
+      where: { id: decoded.sid, userId: decoded.sub, expiresAt: { gt: new Date() } },
+      select: { id: true },
+    });
+    if (!session) {
+      res.status(401).json({ success: false, message: 'Sign in again.', code: 'SESSION_REVOKED' });
+      return;
+    }
+    (req as AuthRequest).sessionId = session.id;
     const user = await prisma.user.findUnique({
       where: { id: decoded.sub },
       select: { id: true, email: true, name: true, avatar: true, provider: true },
@@ -280,65 +294,24 @@ export const authenticateLawyerOrFirm = async (
   });
 };
 
-// Add this to the very bottom of auth.middleware.ts
 export const authenticateUniversal = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
+  req: Request, res: Response, next: NextFunction
 ): Promise<void> => {
   const token = extractBearerToken(req, res);
   if (!token) return;
-
-  const decoded = verifyJwt(token, res);
-  if (!decoded) return;
-
-  try {
-    if (decoded.userType === 'CITIZEN' || decoded.userType === 'USER') {
-      const user = await prisma.user.findUnique({
-        where: { id: decoded.sub },
-        select: { id: true, email: true, name: true, avatar: true, provider: true },
-      });
-      if (user) {
-        (req as AuthRequest).user = user;
-        return next();
-      }
-    }
-
-    if (decoded.userType === 'LAWYER') {
-      const lawyer = await prisma.lawyerUser.findUnique({
-        where: { id: decoded.sub }
-      });
-      if (lawyer) {
-        (req as AuthRequest).user = {
-          id: lawyer.id,
-          email: lawyer.email,
-          name: lawyer.name,
-          avatar: null,
-          provider: 'lawyer',
-        };
-        return next();
-      }
-    }
-
-    if (decoded.userType === 'FIRM_ADMIN') {
-      const firm = await prisma.firmUser.findUnique({
-        where: { id: decoded.sub }
-      });
-      if (firm) {
-        (req as AuthRequest).user = {
-          id: firm.id,
-          email: firm.email,
-          name: firm.name,
-          avatar: null,
-          provider: 'firm',
-        };
-        return next();
-      }
-    }
-
-    res.status(401).json({ success: false, message: 'Account not found.', code: 'USER_NOT_FOUND' });
-  } catch (error) {
-    logger.error('Universal auth middleware error', error);
-    res.status(500).json({ success: false, message: 'Authentication error.', code: 'AUTH_ERROR' });
+  const claims = verifyJwt(token, res);
+  if (!claims) return;
+  if (claims.userType === 'LAWYER' || claims.userType === 'FIRM_ADMIN') {
+    const isLawyer = claims.userType === 'LAWYER';
+    const authenticateProfessional = isLawyer ? authenticateLawyer : authenticateFirm;
+    return authenticateProfessional(req, res, () => {
+      const account = isLawyer ? (req as LawyerAuthRequest).lawyer! : (req as FirmAuthRequest).firm!;
+      (req as AuthRequest).user = {
+        id: account.id, email: account.email, name: account.name, avatar: null,
+        provider: isLawyer ? 'lawyer' : 'firm',
+      };
+      next();
+    });
   }
+  return authenticate(req, res, next);
 };

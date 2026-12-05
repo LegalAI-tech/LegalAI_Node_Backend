@@ -2,6 +2,8 @@ export type UserType = 'CITIZEN' | 'LAWYER' | 'FIRM_ADMIN' | 'FIRM_MEMBER';
 export interface BaseJwtPayload {
     sub: string;
     userType: UserType;
+    purpose?: 'ACCESS';
+    sid?: string;
     iat?: number;
     exp?: number;
 }
@@ -25,7 +27,18 @@ export interface TwoFaTempPayload {
     iat?: number;
     exp?: number;
 }
-export declare function generateCitizenTokens(citizenId: string): {
+export interface PythonServiceClaims {
+    upload?: string;
+    role?: UserType;
+    tenant?: string;
+    matter?: string;
+}
+/**
+ * Short-lived token proving a request to the Python AI backend comes from this server.
+ * Issuer and audience must match utils/auth.py in the Python backend.
+ */
+export declare function generatePythonServiceToken(claims?: PythonServiceClaims): string;
+export declare function generateCitizenTokens(citizenId: string, sessionId: string): {
     accessToken: string;
     refreshToken: string;
 };

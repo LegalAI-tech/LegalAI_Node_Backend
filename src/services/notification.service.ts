@@ -41,8 +41,8 @@ class NotificationService {
       }
 
   
-  async sendOtpEmail(payload: OtpEmailPayload): Promise<void> {
-    if (process.env.NODE_ENV === 'development') {
+  async sendOtpEmail(payload: OtpEmailPayload, requireDelivery = false): Promise<void> {
+    if (!requireDelivery && process.env.NODE_ENV === 'development') {
       logger.info('[DEV] Email skipped — read OTP from terminal logs above');
       return;
     }
@@ -89,6 +89,7 @@ class NotificationService {
 
       if (error) {
         logger.error('Resend delivery error', { to, purpose, error });
+        if (requireDelivery) throw new Error('Verification email delivery failed.');
         return;
       }
 

@@ -7,7 +7,7 @@ class MatterEventController {
   async createEvent(req: LawyerAuthRequest, res: Response, next: NextFunction) {
     try {
       const lawyerId = req.lawyer!.id;
-      const matterId = req.params.matterId || req.body.matterId;
+      const matterId = req.params.matterId || req.body?.matterId;
       
       if (!matterId) {
         return res.status(400).json({ success: false, message: 'matterId is required' });
@@ -42,7 +42,7 @@ class MatterEventController {
   async getEvent(req: LawyerAuthRequest, res: Response, next: NextFunction) {
     try {
       const lawyerId = req.lawyer!.id;
-      const matterId = req.params.matterId || req.query.matterId as string || req.body.matterId;
+      const matterId = req.params.matterId || req.query.matterId as string || req.body?.matterId;
       const { eventId } = req.params;
       
       if (!matterId) {
@@ -57,7 +57,7 @@ class MatterEventController {
   async updateEvent(req: LawyerAuthRequest, res: Response, next: NextFunction) {
     try {
       const lawyerId = req.lawyer!.id;
-      const matterId = req.params.matterId || req.body.matterId || req.query.matterId as string;
+      const matterId = req.params.matterId || req.body?.matterId || req.query.matterId as string;
       const { eventId } = req.params;
       
       if (!matterId) {
@@ -72,7 +72,7 @@ class MatterEventController {
   async completeEvent(req: LawyerAuthRequest, res: Response, next: NextFunction) {
     try {
       const lawyerId = req.lawyer!.id;
-      const matterId = req.params.matterId || req.body.matterId || req.query.matterId as string;
+      const matterId = req.params.matterId || req.body?.matterId || req.query.matterId as string;
       const { eventId } = req.params;
       
       if (!matterId) {
@@ -87,7 +87,7 @@ class MatterEventController {
   async deleteEvent(req: LawyerAuthRequest, res: Response, next: NextFunction) {
     try {
       const lawyerId = req.lawyer!.id;
-      const matterId = req.params.matterId || req.body.matterId || req.query.matterId as string;
+      const matterId = req.params.matterId || req.body?.matterId || req.query.matterId as string;
       const { eventId } = req.params;
       
       if (!matterId) {

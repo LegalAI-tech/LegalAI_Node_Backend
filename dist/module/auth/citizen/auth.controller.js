@@ -6,7 +6,7 @@ class AuthController {
     async register(req, res, next) {
         try {
             const { email, password, name } = req.body;
-            const result = await authService.register(email, password, name);
+            const result = await authService.register(email, password, name, req.body.challengeId, req.body.code);
             res.status(201).json({
                 success: true,
                 data: result,
@@ -44,9 +44,7 @@ class AuthController {
     }
     async logout(req, res, next) {
         try {
-            const { refreshToken } = req.body;
-            const userId = req.user.id;
-            await authService.logout(userId, refreshToken);
+            await authService.logout(req.user.id, req.sessionId, req.body?.allDevices === true);
             res.status(200).json({
                 success: true,
                 message: 'Logged out successfully',

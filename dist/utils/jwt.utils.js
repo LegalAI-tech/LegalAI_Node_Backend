@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { AppError } from '../middleware/error.middleware.js';
 const JWT_SECRET = () => {
@@ -10,12 +11,30 @@ const JWT_REFRESH_SECRET = () => {
         throw new Error('JWT_REFRESH_SECRET not set');
     return process.env.JWT_REFRESH_SECRET;
 };
-export function generateCitizenTokens(citizenId) {
-    const payload = { sub: citizenId, userType: 'CITIZEN' };
-    const accessToken = jwt.sign(payload, JWT_SECRET(), {
+const PYTHON_BACKEND_SECRETKEY = () => {
+    if (!process.env.PYTHON_BACKEND_SECRETKEY)
+        throw new Error('PYTHON_BACKEND_SECRETKEY not set');
+    return process.env.PYTHON_BACKEND_SECRETKEY;
+};
+/**
+ * Short-lived token proving a request to the Python AI backend comes from this server.
+ * Issuer and audience must match utils/auth.py in the Python backend.
+ */
+export function generatePythonServiceToken(claims = {}) {
+    return jwt.sign(claims, PYTHON_BACKEND_SECRETKEY(), {
+        algorithm: 'HS256',
+        subject: 'node-backend',
+        issuer: 'legalai-node',
+        audience: 'legalai-python',
+        expiresIn: '5m',
+    });
+}
+export function generateCitizenTokens(citizenId, sessionId) {
+    const payload = { sub: citizenId, userType: 'CITIZEN', sid: sessionId };
+    const accessToken = jwt.sign({ ...payload, purpose: 'ACCESS' }, JWT_SECRET(), {
         expiresIn: '24h',
     });
-    const refreshToken = jwt.sign({ sub: citizenId, userType: 'CITIZEN' }, JWT_REFRESH_SECRET(), { expiresIn: '30d' });
+    const refreshToken = jwt.sign({ sub: citizenId, userType: 'CITIZEN', sid: sessionId, jti: randomUUID() }, JWT_REFRESH_SECRET(), { expiresIn: '30d' });
     return { accessToken, refreshToken };
 }
 export function generateLawyerTokens(lawyerId, verificationStatus) {
@@ -25,7 +44,7 @@ export function generateLawyerTokens(lawyerId, verificationStatus) {
         twoFactorVerified: true,
         verificationStatus,
     };
-    const accessToken = jwt.sign(payload, JWT_SECRET(), {
+    const accessToken = jwt.sign({ ...payload, purpose: 'ACCESS' }, JWT_SECRET(), {
         expiresIn: '12h',
     });
     const refreshToken = jwt.sign({ sub: lawyerId, userType: 'LAWYER' }, JWT_REFRESH_SECRET(), { expiresIn: '7d' });
@@ -38,7 +57,7 @@ export function generateFirmTokens(firmId, verificationStatus) {
         twoFactorVerified: true,
         verificationStatus,
     };
-    const accessToken = jwt.sign(payload, JWT_SECRET(), {
+    const accessToken = jwt.sign({ ...payload, purpose: 'ACCESS' }, JWT_SECRET(), {
         expiresIn: '4h',
     });
     const refreshToken = jwt.sign({ sub: firmId, userType: 'FIRM_ADMIN' }, JWT_REFRESH_SECRET(), { expiresIn: '1d' });

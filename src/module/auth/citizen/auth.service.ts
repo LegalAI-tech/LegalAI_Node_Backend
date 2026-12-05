@@ -1,3 +1,6 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import redis from '../../../config/redis.js';
+import notificationService from '../../../services/notification.service.js';
 import bcrypt from 'bcryptjs';
 import prisma from '../../../config/database.js';
 import { AppError } from '../../../middleware/error.middleware.js';
@@ -5,7 +8,25 @@ import cacheService from '../../../services/cache.service.js';
 import { generateCitizenTokens, verifyRefreshToken } from '../../../utils/jwt.utils.js';
 
 class AuthService {
-  async register(email: string, password: string, name: string) {
+  async register(email: string, password: string, name: string, challengeId?: string, code?: string) {
+    if (challengeId !== undefined || code !== undefined) {
+      if (typeof challengeId !== 'string' || !/^[a-f0-9-]{36}$/.test(challengeId)
+        || typeof code !== 'string' || !/^[a-f0-9]{16}$/.test(code)) {
+        throw new AppError('Invalid verification code.', 400);
+      }
+      const digest = createHash('sha256').update(code).digest('hex');
+      const pending = await redis.getdel<{email: string; password: string; name: string}>(
+        `citizen:registration:${challengeId}:${digest}`
+      );
+      if (!pending) throw new AppError('Verification code is invalid or expired.', 400);
+      return this.completeRegistration(pending);
+    }
+
+    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+      || typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password) > 72
+      || typeof name !== 'string' || !name.trim()) {
+      throw new AppError('Enter a valid name, email and password (8–72 bytes).', 400);
+    }
     const existingUser = await prisma.user.findUnique({
       where: { email },
     });
@@ -14,15 +35,20 @@ class AuthService {
       throw new AppError('User already exists', 400);
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const verificationCode = randomBytes(8).toString('hex');
+    const registrationId = randomUUID();
+    const digest = createHash('sha256').update(verificationCode).digest('hex');
+    const key = `citizen:registration:${registrationId}:${digest}`;
+    await redis.set(key, { email, name, password: await bcrypt.hash(password, 10) }, { ex: 600 });
+    await notificationService.sendOtpEmail({
+      to: email, otp: verificationCode, purpose: 'EMAIL_VERIFICATION', recipientName: 'LegalAI user',
+    }, true);
+    return { challengeId: registrationId };
+  }
 
+  private async completeRegistration(data: {email: string; name: string; password: string}) {
     const user = await prisma.user.create({
-      data: {
-        email,
-        password: hashedPassword,
-        name,
-        provider: 'LOCAL',
-      },
+      data: { ...data, provider: 'LOCAL' },
       select: {
         id: true,
         email: true,
@@ -31,9 +57,7 @@ class AuthService {
       },
     });
 
-    const { accessToken, refreshToken } = generateCitizenTokens(user.id);
-
-    await this.storeRefreshToken(user.id, refreshToken);
+    const { accessToken, refreshToken } = await this.startSession(user.id);
 
     return {
       user,
@@ -43,12 +67,15 @@ class AuthService {
   }
 
   async login(email: string, password: string) {
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      throw new AppError('Invalid credentials', 401);
+    }
 
     const user = await prisma.user.findUnique({
       where: { email }
     });
 
-    if (!user || !user.password) {
+    if (!user || user.provider !== 'LOCAL' || !user.password) {
       throw new AppError('Invalid credentials', 401);
     }
 
@@ -63,9 +90,7 @@ class AuthService {
       data: { lastLoginAt: new Date() },
     });
 
-    const { accessToken, refreshToken } = generateCitizenTokens(user.id);
-
-    await this.storeRefreshToken(user.id, refreshToken);
+    const { accessToken, refreshToken } = await this.startSession(user.id);
 
     return {
       user: {
@@ -82,43 +107,23 @@ class AuthService {
   async refreshToken(refreshToken: string) {
     const decoded = verifyRefreshToken(refreshToken);
 
-    if (decoded.userType !== 'CITIZEN') {
-      throw new AppError('Invalid refresh token for citizen account', 401);
+    if (decoded.userType !== 'CITIZEN' || typeof decoded.sid !== 'string') {
+      throw new AppError('Please sign in again.', 401);
     }
-
-    const storedToken = await prisma.refreshToken.findFirst({
-      where: {
-        token: refreshToken,
-        userId: decoded.sub,
-        expiresAt: { gte: new Date() },
-      },
+    const tokens = generateCitizenTokens(decoded.sub, decoded.sid);
+    const rotated = await prisma.refreshToken.updateMany({
+      where: { id: decoded.sid, token: refreshToken, userId: decoded.sub, expiresAt: { gt: new Date() } },
+      data: { token: tokens.refreshToken, expiresAt: new Date(Date.now() + 30 * 86400000) },
     });
-
-    if (!storedToken) {
-      throw new AppError('Invalid refresh token', 401);
-    }
-
-    const { accessToken, refreshToken: newRefreshToken } = generateCitizenTokens(
-      decoded.sub
-    );
-
-    await prisma.refreshToken.delete({
-      where: { id: storedToken.id },
-    });
-
-    await this.storeRefreshToken(decoded.sub, newRefreshToken);
-
-    return {
-      accessToken,
-      refreshToken: newRefreshToken,
-    };
+    if (rotated.count !== 1) throw new AppError('Invalid refresh token', 401);
+    return tokens;
   }
 
-  async logout(userId: string, refreshToken: string) {
+  async logout(userId: string, sessionId: string, allDevices = false) {
     await prisma.refreshToken.deleteMany({
       where: {
         userId,
-        token: refreshToken,
+        ...(allDevices ? {} : { id: sessionId }),
       },
     });
 
@@ -126,17 +131,13 @@ class AuthService {
     await cacheService.clearUserRateLimits(userId);
   }
 
-  private async storeRefreshToken(userId: string, token: string) {
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 30);
-
+  async startSession(userId: string) {
+    const sessionId = randomUUID();
+    const tokens = generateCitizenTokens(userId, sessionId);
     await prisma.refreshToken.create({
-      data: {
-        userId,
-        token,
-        expiresAt,
-      },
+      data: { id: sessionId, userId, token: tokens.refreshToken, expiresAt: new Date(Date.now() + 30 * 86400000) },
     });
+    return tokens;
   }
 }
 

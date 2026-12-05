@@ -2,7 +2,8 @@ import prisma from '../config/database.js';
 import { verifyFirebaseToken } from '../config/firebase.js';
 import { AppError } from '../middleware/error.middleware.js';
 import { logger } from '../utils/logger.js';
-import { generateCitizenTokens, generateTwoFaTempToken, } from '../utils/jwt.utils.js';
+import { generateTwoFaTempToken, } from '../utils/jwt.utils.js';
+import citizenAuth from '../module/auth/citizen/auth.service.js';
 import otpService from '../services/otp.service.js';
 import notificationService from '../services/notification.service.js';
 import encryptionService from '../services/encryption.service.js';
@@ -35,29 +36,14 @@ class FirebaseAuthService {
             });
             logger.info('New user created via Google', { citizenId: citizen.id });
         }
-        else if (citizen.provider === 'LOCAL') {
-            citizen = await prisma.user.update({
-                where: { id: citizen.id },
-                data: {
-                    provider: 'GOOGLE',
-                    providerId: uid,
-                    avatar: citizen.avatar || picture || null,
-                },
-            });
-            logger.info('user local account linked to Google', { citizenId: citizen.id });
+        else if (citizen.provider !== 'GOOGLE' || citizen.providerId !== uid) {
+            throw new AppError('Sign in using the original account method.', 409, 'ACCOUNT_METHOD_CONFLICT');
         }
         await prisma.user.update({
             where: { id: citizen.id },
             data: { lastLoginAt: new Date() },
         });
-        const { accessToken, refreshToken } = generateCitizenTokens(citizen.id);
-        await prisma.refreshToken.create({
-            data: {
-                userId: citizen.id,
-                token: refreshToken,
-                expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-            },
-        });
+        const { accessToken, refreshToken } = await citizenAuth.startSession(citizen.id);
         logger.info('user Google login complete', { citizenId: citizen.id });
         return {
             user: {
@@ -143,11 +129,8 @@ class FirebaseAuthService {
                 profileComplete: verificationStatus !== 'PENDING',
             });
         }
-        else if (lawyer.provider === 'LOCAL') {
-            await prisma.lawyerUser.update({
-                where: { id: lawyer.id },
-                data: { provider: 'GOOGLE', providerId: uid },
-            });
+        else if (lawyer.provider !== 'GOOGLE' || lawyer.providerId !== uid) {
+            throw new AppError('Sign in using the original account method.', 409, 'ACCOUNT_METHOD_CONFLICT');
         }
         if (!lawyer) {
             throw new AppError('Unable to resolve lawyer account for Google login', 500);

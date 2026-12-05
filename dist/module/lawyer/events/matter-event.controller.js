@@ -3,7 +3,7 @@ class MatterEventController {
     async createEvent(req, res, next) {
         try {
             const lawyerId = req.lawyer.id;
-            const matterId = req.params.matterId || req.body.matterId;
+            const matterId = req.params.matterId || req.body?.matterId;
             if (!matterId) {
                 return res.status(400).json({ success: false, message: 'matterId is required' });
             }
@@ -36,7 +36,7 @@ class MatterEventController {
     async getEvent(req, res, next) {
         try {
             const lawyerId = req.lawyer.id;
-            const matterId = req.params.matterId || req.query.matterId || req.body.matterId;
+            const matterId = req.params.matterId || req.query.matterId || req.body?.matterId;
             const { eventId } = req.params;
             if (!matterId) {
                 return res.status(400).json({ success: false, message: 'matterId is required' });
@@ -51,7 +51,7 @@ class MatterEventController {
     async updateEvent(req, res, next) {
         try {
             const lawyerId = req.lawyer.id;
-            const matterId = req.params.matterId || req.body.matterId || req.query.matterId;
+            const matterId = req.params.matterId || req.body?.matterId || req.query.matterId;
             const { eventId } = req.params;
             if (!matterId) {
                 return res.status(400).json({ success: false, message: 'matterId is required' });
@@ -66,7 +66,7 @@ class MatterEventController {
     async completeEvent(req, res, next) {
         try {
             const lawyerId = req.lawyer.id;
-            const matterId = req.params.matterId || req.body.matterId || req.query.matterId;
+            const matterId = req.params.matterId || req.body?.matterId || req.query.matterId;
             const { eventId } = req.params;
             if (!matterId) {
                 return res.status(400).json({ success: false, message: 'matterId is required' });
@@ -81,7 +81,7 @@ class MatterEventController {
     async deleteEvent(req, res, next) {
         try {
             const lawyerId = req.lawyer.id;
-            const matterId = req.params.matterId || req.body.matterId || req.query.matterId;
+            const matterId = req.params.matterId || req.body?.matterId || req.query.matterId;
             const { eventId } = req.params;
             if (!matterId) {
                 return res.status(400).json({ success: false, message: 'matterId is required' });

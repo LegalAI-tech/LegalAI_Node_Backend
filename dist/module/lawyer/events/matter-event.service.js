@@ -33,7 +33,7 @@ class MatterEventService {
     async listEvents(lawyerId, matterId, query) {
         await this.verifyMatterOwnership(lawyerId, matterId);
         const { status, isDeadline, upcoming } = query;
-        const where = { matterId };
+        const where = { matterId, matter: { lawyerId } };
         if (status)
             where.status = status;
         if (isDeadline !== undefined)
@@ -50,7 +50,7 @@ class MatterEventService {
     async getEvent(lawyerId, matterId, eventId) {
         await this.verifyMatterOwnership(lawyerId, matterId);
         const event = await prisma.matterEvent.findFirst({
-            where: { id: eventId, matterId },
+            where: { id: eventId, matterId, matter: { lawyerId } },
         });
         if (!event) {
             throw new AppError('Event not found.', 404, 'EVENT_NOT_FOUND');
@@ -60,7 +60,7 @@ class MatterEventService {
     async updateEvent(lawyerId, matterId, eventId, input) {
         await this.verifyMatterOwnership(lawyerId, matterId);
         const existing = await prisma.matterEvent.findFirst({
-            where: { id: eventId, matterId },
+            where: { id: eventId, matterId, matter: { lawyerId } },
         });
         if (!existing) {
             throw new AppError('Event not found.', 404, 'EVENT_NOT_FOUND');
@@ -79,7 +79,7 @@ class MatterEventService {
                 .sort((a, b) => b - a);
         }
         const updated = await prisma.matterEvent.update({
-            where: { id: eventId },
+            where: { id: eventId, matterId, matter: { lawyerId } },
             data: {
                 ...(input.title && { title: input.title.trim() }),
                 ...(parsedDate && { eventDate: parsedDate }),
@@ -98,7 +98,7 @@ class MatterEventService {
     async completeEvent(lawyerId, matterId, eventId) {
         await this.verifyMatterOwnership(lawyerId, matterId);
         const existing = await prisma.matterEvent.findFirst({
-            where: { id: eventId, matterId },
+            where: { id: eventId, matterId, matter: { lawyerId } },
         });
         if (!existing) {
             throw new AppError('Event not found.', 404, 'EVENT_NOT_FOUND');
@@ -107,7 +107,7 @@ class MatterEventService {
             return { message: 'Event is already marked as completed.' };
         }
         const updated = await prisma.matterEvent.update({
-            where: { id: eventId },
+            where: { id: eventId, matterId, matter: { lawyerId } },
             data: { status: 'COMPLETED', completedAt: new Date() },
         });
         logger.info('MatterEvent completed', { lawyerId, matterId, eventId });
@@ -116,12 +116,12 @@ class MatterEventService {
     async deleteEvent(lawyerId, matterId, eventId) {
         await this.verifyMatterOwnership(lawyerId, matterId);
         const existing = await prisma.matterEvent.findFirst({
-            where: { id: eventId, matterId },
+            where: { id: eventId, matterId, matter: { lawyerId } },
         });
         if (!existing) {
             throw new AppError('Event not found.', 404, 'EVENT_NOT_FOUND');
         }
-        await prisma.matterEvent.delete({ where: { id: eventId } });
+        await prisma.matterEvent.delete({ where: { id: eventId, matterId, matter: { lawyerId } } });
         logger.info('MatterEvent deleted', { lawyerId, matterId, eventId });
         return { message: 'Event deleted successfully.' };
     }
@@ -151,6 +151,9 @@ class MatterEventService {
         }));
     }
     async verifyMatterOwnership(lawyerId, matterId) {
+        if (typeof matterId !== 'string' || !matterId.trim()) {
+            throw new AppError('A single matter ID is required.', 400, 'INVALID_MATTER_ID');
+        }
         const matter = await prisma.matter.findFirst({
             where: { id: matterId, lawyerId },
             select: { id: true },
