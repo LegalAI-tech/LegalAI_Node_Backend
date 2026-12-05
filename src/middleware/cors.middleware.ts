@@ -3,7 +3,10 @@ import type { Request, Response, NextFunction } from 'express';
 const rawAllowedOrigins = [
   process.env.FRONTEND_URL,
   'http://localhost:3000',
-  'https://www.legalai.software'
+  'https://www.legalai.software',
+  // légalai.software: browsers send IDN origins in punycode
+  'https://xn--lgalai-bva.software',
+  'https://www.xn--lgalai-bva.software'
 ].filter(Boolean) as string[];
 
 const allowedOrigins = new Set(
