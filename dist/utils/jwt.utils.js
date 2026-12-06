@@ -32,7 +32,7 @@ export function generatePythonServiceToken(claims = {}) {
 export function generateCitizenTokens(citizenId, sessionId) {
     const payload = { sub: citizenId, userType: 'CITIZEN', sid: sessionId };
     const accessToken = jwt.sign({ ...payload, purpose: 'ACCESS' }, JWT_SECRET(), {
-        expiresIn: '24h',
+        expiresIn: '72h',
     });
     const refreshToken = jwt.sign({ sub: citizenId, userType: 'CITIZEN', sid: sessionId, jti: randomUUID() }, JWT_REFRESH_SECRET(), { expiresIn: '30d' });
     return { accessToken, refreshToken };
@@ -45,7 +45,7 @@ export function generateLawyerTokens(lawyerId, verificationStatus) {
         verificationStatus,
     };
     const accessToken = jwt.sign({ ...payload, purpose: 'ACCESS' }, JWT_SECRET(), {
-        expiresIn: '12h',
+        expiresIn: '24h',
     });
     const refreshToken = jwt.sign({ sub: lawyerId, userType: 'LAWYER' }, JWT_REFRESH_SECRET(), { expiresIn: '7d' });
     return { accessToken, refreshToken };
