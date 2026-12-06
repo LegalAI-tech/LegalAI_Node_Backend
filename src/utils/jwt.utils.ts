@@ -81,7 +81,7 @@ export function generateCitizenTokens(citizenId: string, sessionId: string) {
   const payload: CitizenJwtPayload = { sub: citizenId, userType: 'CITIZEN', sid: sessionId };
 
   const accessToken = jwt.sign({ ...payload, purpose: 'ACCESS' }, JWT_SECRET(), {
-    expiresIn: '24h',
+    expiresIn: '72h',
   } as SignOptions);
 
   const refreshToken = jwt.sign(
@@ -105,7 +105,7 @@ export function generateLawyerTokens(
   };
 
   const accessToken = jwt.sign({ ...payload, purpose: 'ACCESS' }, JWT_SECRET(), {
-    expiresIn: '12h',
+    expiresIn: '24h',
   } as SignOptions);
 
   const refreshToken = jwt.sign(
